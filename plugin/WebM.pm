@@ -36,6 +36,10 @@ use constant EBML_NEED       => 12;
 # give up resync after this many dropped bytes. prebuffer empties
 # around here anyway so further searching just delays the skip.
 use constant MAX_RESYNC_DROP => 4 * 1024 * 1024;
+# hard upper bound across all resyncs in a single track. without this
+# a stream that happens to land on a fake ID_CLUSTER pattern every few
+# MB could churn forever, never tripping the per-resync cap.
+use constant MAX_RESYNC_LIFETIME => 16 * 1024 * 1024;
 
 use constant WEBM_ERROR => 0;
 use constant WEBM_DONE  => 1;
@@ -247,9 +251,12 @@ sub getAudio {
 			# garbage and lock the LMS event loop.
 			if (!defined $id) {
 				$v->{resyncDropped} //= 0;
+				$v->{resyncDroppedLifetime} //= 0;
 				$v->{resyncDropped}++;
-				if ($v->{resyncDropped} > MAX_RESYNC_DROP) {
-					$log->error("${tag}getEBML desync, gave up after $v->{resyncDropped} bytes");
+				$v->{resyncDroppedLifetime}++;
+				if ($v->{resyncDropped} > MAX_RESYNC_DROP
+					|| $v->{resyncDroppedLifetime} > MAX_RESYNC_LIFETIME) {
+					$log->error("${tag}getEBML desync, gave up after $v->{resyncDropped} bytes (lifetime $v->{resyncDroppedLifetime})");
 					return WEBM_ERROR;
 				}
 				my $sync = index($v->{inBuf}, ID_CLUSTER);
@@ -257,6 +264,7 @@ sub getAudio {
 					substr($v->{inBuf}, 0, $sync, '');
 					$v->{position} += $sync;
 					$v->{resyncDropped} += $sync;
+					$v->{resyncDroppedLifetime} += $sync;
 					$v->{need} = EBML_NEED;
 					undef $v->{id};
 					main::INFOLOG && $log->is_info && $log->info("${tag}getEBML resync ok, dropped $v->{resyncDropped} bytes total");
@@ -272,6 +280,7 @@ sub getAudio {
 					substr($v->{inBuf}, 0, $drop, '');
 					$v->{position} += $drop;
 					$v->{resyncDropped} += $drop;
+					$v->{resyncDroppedLifetime} += $drop;
 				}
 				$v->{need} = EBML_NEED;
 				undef $v->{id};
@@ -290,12 +299,14 @@ sub getAudio {
 			# than killing the whole song.
 			if ($size > MAX_EBML) {
 				$v->{resyncDropped} //= 0;
-				$log->warn("${tag}EBML too large: $size, attempting resync (dropped so far: $v->{resyncDropped})");
+				$v->{resyncDroppedLifetime} //= 0;
+				$log->warn("${tag}EBML too large: $size, attempting resync (dropped so far: $v->{resyncDropped}, lifetime $v->{resyncDroppedLifetime})");
 				my $sync = index($v->{inBuf}, ID_CLUSTER);
 				if ($sync >= 0) {
 					substr($v->{inBuf}, 0, $sync, '');
 					$v->{position} += $sync;
 					$v->{resyncDropped} += $sync;
+					$v->{resyncDroppedLifetime} += $sync;
 					$v->{need} = EBML_NEED;
 					undef $v->{id};
 					main::INFOLOG && $log->is_info && $log->info("${tag}resync ok, dropped $v->{resyncDropped} bytes total");
@@ -310,9 +321,11 @@ sub getAudio {
 					substr($v->{inBuf}, 0, $drop, '');
 					$v->{position} += $drop;
 					$v->{resyncDropped} += $drop;
+					$v->{resyncDroppedLifetime} += $drop;
 				}
-				if ($v->{resyncDropped} > MAX_RESYNC_DROP) {
-					$log->error("${tag}resync failed after $v->{resyncDropped} bytes, giving up");
+				if ($v->{resyncDropped} > MAX_RESYNC_DROP
+					|| $v->{resyncDroppedLifetime} > MAX_RESYNC_LIFETIME) {
+					$log->error("${tag}resync failed after $v->{resyncDropped} bytes (lifetime $v->{resyncDroppedLifetime}), giving up");
 					return WEBM_ERROR;
 				}
 				$v->{need} = EBML_NEED;
