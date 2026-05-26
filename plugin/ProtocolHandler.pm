@@ -719,8 +719,19 @@ sub getNextTrack {
 		my $pid = 0;
 		my $lambda;
 		my $out = tmpnam();
-		my $extra_str = @extra ? ' ' . join(' ', @extra) : '';
-		my $cmd = qq{$yt_dlp -j$extra_str $url >$out 2>${out}.err};
+
+		# quote each argv-style piece for cmd.exe. wrap in double quotes,
+		# double internal quotes, then refuse extras that contain cmd
+		# metacharacters (& | < > ^) since safe escaping for those is
+		# brittle and they should never appear in real yt-dlp args.
+		my $q = sub { my $s = shift; $s =~ s/"/""/g; qq{"$s"} };
+		my @bad = grep { /[&|<>^]/ } @extra;
+		if (@bad) {
+			$log->error("yt_dlp_extra_args contains cmd metachars [@bad], skipping extras");
+			@extra = grep { !/[&|<>^]/ } @extra;
+		}
+		my $extra_str = @extra ? ' ' . join(' ', map { $q->($_) } @extra) : '';
+		my $cmd = $q->($yt_dlp) . " -j$extra_str " . $q->($url) . " >" . $q->($out) . " 2>" . $q->("${out}.err");
 
 		$log->info("Get tracks with $cmd");
 
