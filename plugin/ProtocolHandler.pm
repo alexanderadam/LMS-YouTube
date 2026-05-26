@@ -775,6 +775,18 @@ sub _selectTracks{
 		$track->{_id} = $item;
 	}
 
+	# codec prefs filtered everything out but yt-dlp gave us formats.
+	# retry ignoring codec prefs so playback works.
+	if (!@selected && $count) {
+		foreach my $item (@audioId) {
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+			next unless $track;
+			push @selected, $track;
+			$track->{_id} = $item;
+			$log->warn("codec prefs '$codecs' matched nothing, falling back to itag $item->{id} ($item->{codec})");
+		}
+	}
+
 	# add video if allowed
 	if ($prefs->get('use_video')) {
 		foreach my $item (@videoId) {
