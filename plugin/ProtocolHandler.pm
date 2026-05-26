@@ -760,6 +760,11 @@ sub getNextTrack {
 		Slim::Utils::Timers::setTimer($pid, Time::HiRes::time() + 0.25, $lambda);
 	} else {
 
+		# pin yt-dlp's locale to C so error messages stay english.
+		# _classifyYtDlpErr regexes only match the english strings.
+		local $ENV{LC_ALL} = 'C';
+		local $ENV{LANG}   = 'C';
+
 		my $pid;
 		my $cv = AnyEvent::Util::run_cmd(
 			[ $yt_dlp, '-j', @extra, $url],
