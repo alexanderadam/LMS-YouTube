@@ -46,8 +46,10 @@ sub getToken {
 				$cache->remove('yt:verification_url');
 				$cache->remove('yt:device_code');
 			
-				$log->debug("content:", $response->content);
-								
+				# response content holds the bearer + refresh tokens.
+				# never log it raw, even at debug.
+				$log->debug("token refresh ok") if main::DEBUGLOG;
+
 				$cb->(@params) if $cb;
 			}
 		},
@@ -89,8 +91,9 @@ sub getCode {
 				$cache->set("yt:device_code", $result->{device_code}, $result->{expires_in});
 				$cache->set("yt:verification_url", $result->{verification_url}, $result->{expires_in});
 				$cache->set("yt:user_code", $result->{user_code}, $result->{expires_in});
-									
-				$log->debug("content:", $response->content);
+
+				# device code response is sensitive too.
+				$log->debug("device code ok") if main::DEBUGLOG;
 			}
 		},
 		sub { 
