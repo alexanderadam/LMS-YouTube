@@ -991,7 +991,7 @@ sub updateMetadata {
 	my $id = __PACKAGE__->getId($song->track->url);
 	if (my $meta = $cache->get("yt:meta-$id")) {
 		$meta->{type} = "YouTube ($track->{_id}->{codec}@" . $song->track->samplerate . 'Hz)';
-		$cache->set("yt:meta-$id", $meta);
+		$cache->set("yt:meta-$id", $meta, 86400);
 		main::INFOLOG && $log->is_info && $log->info("Updating metadata cache for $id");
 	}
 
@@ -1255,7 +1255,7 @@ sub getMetadataFor {
 			if (defined $meta->{_thumbnails}) {
 				$meta->{cover} = $meta->{icon} = Plugins::YouTube::Plugin::_getImage($meta->{_thumbnails}, 1);
 				delete $meta->{_thumbnails};
-				$cache->set("yt:meta-$id", $meta);
+				$cache->set("yt:meta-$id", $meta, 86400);
 				main::INFOLOG && $log->is_info && $log->info("updating thumbnail cache with hires $meta->{cover}");
 			}
 		}
