@@ -770,7 +770,7 @@ sub _selectTracks{
 	# find all usable tracks with audio only
 	foreach my $item (@audioId) {
 		next unless $codecs =~ /$item->{codec}/;
-		my ($track) = grep { $_->{format_id} =~ /^$item->{id}/ } @$tracks;
+		my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
 		push @selected, $track if $track;
 		$track->{_id} = $item;
 	}
@@ -778,7 +778,7 @@ sub _selectTracks{
 	# add video if allowed
 	if ($prefs->get('use_video')) {
 		foreach my $item (@videoId) {
-			my ($track) = grep { $_->{format_id} =~ /^$item->{id}/ } @$tracks;
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
 			push @selected, $track if $track;
 			$track->{_id} = $item;
 		}
