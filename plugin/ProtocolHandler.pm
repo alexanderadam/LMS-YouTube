@@ -751,8 +751,8 @@ sub _selectTracks{
 
 	state $sorted = 0;
 	unless ($sorted) {
-		@audioId = sort { $a->{rate} < $b->{rate} } @audioId;
-		@videoId = sort { $a->{prio} < $b->{prio} } @videoId;
+		@audioId = sort { $b->{rate} <=> $a->{rate} } @audioId;
+		@videoId = sort { $a->{prio} <=> $b->{prio} } @videoId;
 		$sorted = 1;
 	}
 
