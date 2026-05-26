@@ -686,9 +686,20 @@ sub _reportYtDlpFailure {
 		$log->error("yt-dlp failed for $id ($title): $oneline");
 	}
 
-	if ($stringKey && eval { $song->master && $song->master->can('showBriefly') }) {
-		my $msg = string($stringKey);
-		$song->master->showBriefly({ line => [ $title, $msg ] }, { duration => 3, block => 0 });
+	# wrap in eval so a display layer hiccup (group master, paused
+	# display, sync animation re-entry) cannot kill the callback that
+	# still needs to call errorCb so LMS skips to the next track
+	if ($stringKey) {
+		eval {
+			my $master = $song->master;
+			if ($master && $master->can('showBriefly')) {
+				my $msg = string($stringKey);
+				$master->showBriefly({ line => [ $title, $msg ] }, { duration => 3, block => 0 });
+			}
+			1;
+		} or do {
+			$log->warn("showBriefly failed for $id: $@");
+		};
 	}
 }
 
@@ -757,8 +768,11 @@ sub getNextTrack {
 			$tracks = eval { decode_json($tracks) };
 
 			if ($@ || !$tracks) {
+				# tell LMS first so auto-skip happens even if the
+				# user-facing log/display layer blows up below
+				my $cbErr = $@;
+				$errorCb->($cbErr);
 				_reportYtDlpFailure($song, $id, $err);
-				$errorCb->($@);
 				return;
 			}
 
@@ -801,8 +815,11 @@ sub getNextTrack {
 			$tracks = eval { decode_json($tracks) };
 
 			if ($@ || !$tracks) {
+				# tell LMS first, in case the display layer below
+				# explodes and we never get back to errorCb
+				my $cbErr = $@;
+				$errorCb->($cbErr);
 				_reportYtDlpFailure($song, $id, $err);
-				$errorCb->($@);
 				return;
 			}
 
