@@ -12,6 +12,7 @@ use Slim::Networking::SimpleAsyncHTTP;
 use Slim::Utils::Cache;
 use Slim::Utils::Log;
 use Digest::MD5 qw(md5_hex);
+use List::Util qw(max);
 
 use Plugins::YouTube::YTMusic::Parser;
 
@@ -129,23 +130,31 @@ sub _run {
 		isAudioOnly                    => JSON::XS::true,
 	}, sub {
 		my $resp = shift;
-		delete $inFlight{$videoId};
-		$running--;
 
+		# wrap the body in eval so a parser die does not leak the slot
 		my $result;
-		if (!$resp) {
-			$cache->set($failKey, 1, FAIL_TTL);
-		} else {
-			my $parsed = Plugins::YouTube::YTMusic::Parser::parseWatchResponse($resp, $videoId);
-			if ($parsed && %$parsed) {
-				$cache->set($cacheKey, $parsed, CACHE_TTL);
-				$result = $parsed;
-			} else {
+		eval {
+			if (!$resp) {
 				$cache->set($failKey, 1, FAIL_TTL);
+			} else {
+				my $parsed = Plugins::YouTube::YTMusic::Parser::parseWatchResponse($resp, $videoId);
+				if ($parsed && %$parsed) {
+					$cache->set($cacheKey, $parsed, CACHE_TTL);
+					$result = $parsed;
+				} else {
+					$cache->set($failKey, 1, FAIL_TTL);
+				}
 			}
-		}
+		};
+		$log->error("ytm: handler die: $@") if $@;
 
-		$cb->($result);
+		# always run these, even on die
+		delete $inFlight{$videoId};
+		$running = max(0, $running - 1);
+
+		eval { $cb->($result); };
+		$log->error("ytm: cb die: $@") if $@;
+
 		_kickQueue();
 	});
 }
