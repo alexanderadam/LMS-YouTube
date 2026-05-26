@@ -63,7 +63,7 @@ sub getToken {
 	);
 	
 	$http->post(
-		"https://accounts.google.com/o/oauth2/token",
+		"https://oauth2.googleapis.com/token",
 		'Content-Type' => 'application/x-www-form-urlencoded',
 		$post,
 	);
@@ -105,7 +105,7 @@ sub getCode {
 	);
 	
 	$http->post(
-		"https://accounts.google.com/o/oauth2/device/code",
+		"https://oauth2.googleapis.com/device/code",
 		'Content-Type' => 'application/x-www-form-urlencoded',
 		$post,
 	);
