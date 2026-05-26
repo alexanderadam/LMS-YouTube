@@ -719,8 +719,19 @@ sub getNextTrack {
 		my $pid = 0;
 		my $lambda;
 		my $out = tmpnam();
-		my $extra_str = @extra ? ' ' . join(' ', @extra) : '';
-		my $cmd = qq{$yt_dlp -j$extra_str $url >$out 2>${out}.err};
+
+		# quote each argv-style piece for cmd.exe. wrap in double quotes,
+		# double internal quotes, then refuse extras that contain cmd
+		# metacharacters (& | < > ^) since safe escaping for those is
+		# brittle and they should never appear in real yt-dlp args.
+		my $q = sub { my $s = shift; $s =~ s/"/""/g; qq{"$s"} };
+		my @bad = grep { /[&|<>^]/ } @extra;
+		if (@bad) {
+			$log->error("yt_dlp_extra_args contains cmd metachars [@bad], skipping extras");
+			@extra = grep { !/[&|<>^]/ } @extra;
+		}
+		my $extra_str = @extra ? ' ' . join(' ', map { $q->($_) } @extra) : '';
+		my $cmd = $q->($yt_dlp) . " -j$extra_str " . $q->($url) . " >" . $q->($out) . " 2>" . $q->("${out}.err");
 
 		$log->info("Get tracks with $cmd");
 
@@ -760,14 +771,32 @@ sub getNextTrack {
 		Slim::Utils::Timers::setTimer($pid, Time::HiRes::time() + 0.25, $lambda);
 	} else {
 
+		# pin yt-dlp's locale to C so error messages stay english.
+		# _classifyYtDlpErr regexes only match the english strings.
+		local $ENV{LC_ALL} = 'C';
+		local $ENV{LANG}   = 'C';
+
+		my $pid;
 		my $cv = AnyEvent::Util::run_cmd(
 			[ $yt_dlp, '-j', @extra, $url],
+			'$$' => \$pid,
 			"<", "/dev/null",
 			">" , \my $tracks,
 			"2>", \my $err,
 		);
 
+		# hard kill if yt-dlp hangs (e.g. captcha page, dead network).
+		# without this, rapid track skipping piles up zombie yt-dlp
+		# processes holding sockets and the cookies file.
+		my $killer = Slim::Utils::Timers::setTimer(undef, time() + 60, sub {
+			return unless $pid && kill(0, $pid);
+			$log->warn("killing yt-dlp pid $pid after 60s timeout");
+			kill 'TERM', $pid;
+			Slim::Utils::Timers::setTimer(undef, time() + 5, sub { kill 'KILL', $pid if kill(0, $pid); });
+		});
+
 		$cv->cb( sub {
+			Slim::Utils::Timers::killSpecific($killer) if $killer;
 			main::INFOLOG && $log->is_info && $log->info("yt-dlp finished in ", time() - $now, " seconds");
 			$tracks = eval { decode_json($tracks) };
 
@@ -801,7 +830,7 @@ sub _selectTracks{
 	my @selected = ();
 
 	# only use native language (no AI translation)
-	$tracks = [ grep { $_->{format_id} =~ /^(\d+)(?:-drc)?$/ } @$tracks ];
+	$tracks = [ grep { $_->{format_id} =~ /^(\d+)(?:-(?:drc|original|dubbed|default))?$/ } @$tracks ];
 	my $count = @$tracks;
 
 	main::DEBUGLOG && $log->is_debug && $log->debug(Dumper($tracks));
@@ -809,7 +838,7 @@ sub _selectTracks{
 	# find all usable tracks with audio only
 	foreach my $item (@audioId) {
 		next unless $codecs =~ /$item->{codec}/;
-		my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+		my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-(?:drc|original|dubbed|default))?\z/ } @$tracks;
 		push @selected, $track if $track;
 		$track->{_id} = $item;
 	}
@@ -818,7 +847,7 @@ sub _selectTracks{
 	# retry ignoring codec prefs so playback works.
 	if (!@selected && $count) {
 		foreach my $item (@audioId) {
-			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-(?:drc|original|dubbed|default))?\z/ } @$tracks;
 			next unless $track;
 			push @selected, $track;
 			$track->{_id} = $item;
@@ -829,7 +858,7 @@ sub _selectTracks{
 	# add video if allowed
 	if ($prefs->get('use_video')) {
 		foreach my $item (@videoId) {
-			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-(?:drc|original|dubbed|default))?\z/ } @$tracks;
 			push @selected, $track if $track;
 			$track->{_id} = $item;
 		}
@@ -978,7 +1007,7 @@ sub updateMetadata {
 	my $id = __PACKAGE__->getId($song->track->url);
 	if (my $meta = $cache->get("yt:meta-$id")) {
 		$meta->{type} = "YouTube ($track->{_id}->{codec}@" . $song->track->samplerate . 'Hz)';
-		$cache->set("yt:meta-$id", $meta);
+		$cache->set("yt:meta-$id", $meta, 86400);
 		main::INFOLOG && $log->is_info && $log->info("Updating metadata cache for $id");
 	}
 
@@ -1242,7 +1271,7 @@ sub getMetadataFor {
 			if (defined $meta->{_thumbnails}) {
 				$meta->{cover} = $meta->{icon} = Plugins::YouTube::Plugin::_getImage($meta->{_thumbnails}, 1);
 				delete $meta->{_thumbnails};
-				$cache->set("yt:meta-$id", $meta);
+				$cache->set("yt:meta-$id", $meta, 86400);
 				main::INFOLOG && $log->is_info && $log->info("updating thumbnail cache with hires $meta->{cover}");
 			}
 		}
@@ -1302,6 +1331,16 @@ sub getMetadataFor {
 	};
 
 	$client->master->pluginData(fetchingYTMeta => 1);
+
+	# safety net: clear the lock no matter what after 30s.
+	# without this, any uncaught die inside the api callback would
+	# wedge metadata fetching for this client until LMS restart.
+	Slim::Utils::Timers::setTimer($client, time() + 30, sub {
+		if ($_[0]->master->pluginData('fetchingYTMeta')) {
+			$log->warn("clearing stale fetchingYTMeta lock");
+			$_[0]->master->pluginData(fetchingYTMeta => 0);
+		}
+	});
 
 	# get the one item if playlist empty
 	if ( Slim::Player::Playlist::count($client) ) {

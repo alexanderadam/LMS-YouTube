@@ -12,6 +12,7 @@ use Slim::Networking::SimpleAsyncHTTP;
 use Slim::Utils::Cache;
 use Slim::Utils::Log;
 use Digest::MD5 qw(md5_hex);
+use List::Util qw(max);
 
 use Plugins::YouTube::YTMusic::Parser;
 
@@ -19,12 +20,37 @@ my $log   = logger('plugin.youtube');
 my $cache = Slim::Utils::Cache->new();
 
 use constant ENDPOINT_BASE => 'https://music.youtube.com/youtubei/v1/';
-# innertube key, hardcoded in every music.youtube.com page
-use constant INNERTUBE_KEY => 'AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30';
+# fallback innertube key. google has rotated this twice in 2024.
+# we auto-discover from the page when possible and fall back here.
+use constant INNERTUBE_KEY_FALLBACK => 'AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30';
 use constant CACHE_TTL     => 7 * 86400;
 use constant FAIL_TTL      => 600;
 # cap so we dont starve the shared async http pool, playback needs it too
 use constant MAX_PARALLEL  => 4;
+
+# best-effort innertube key discovery. scrape music.youtube.com homepage,
+# look for INNERTUBE_API_KEY in the inline JS, cache for a day. silently
+# falls back if anything fails. fire-and-forget, runs once per day.
+sub _refreshInnertubeKey {
+	return if $cache->get('ytm:innertube_key_scraped');
+	$cache->set('ytm:innertube_key_scraped', 1, 86400);
+
+	Slim::Networking::SimpleAsyncHTTP->new(
+		sub {
+			my $body = $_[0]->content;
+			if ($body =~ /"INNERTUBE_API_KEY"\s*:\s*"([A-Za-z0-9_-]{30,})"/) {
+				$cache->set('ytm:innertube_key', $1, 86400);
+				main::INFOLOG && $log->is_info && $log->info("ytm: innertube key refreshed");
+			}
+		},
+		sub { },
+		{ timeout => 15 },
+	)->get('https://music.youtube.com/');
+}
+
+sub _innertubeKey {
+	return $cache->get('ytm:innertube_key') || INNERTUBE_KEY_FALLBACK;
+}
 
 my %inFlight;
 my @queue;
@@ -49,7 +75,9 @@ sub _context {
 sub _post {
 	my ($endpoint, $body, $cb) = @_;
 
-	my $url = ENDPOINT_BASE . $endpoint . '?key=' . INNERTUBE_KEY . '&prettyPrint=false';
+	# kick a key refresh in the background so the next caller gets fresh
+	_refreshInnertubeKey();
+	my $url = ENDPOINT_BASE . $endpoint . '?key=' . _innertubeKey() . '&prettyPrint=false';
 	$body->{context} = _context();
 
 	my $json = eval { to_json($body) };
@@ -129,23 +157,31 @@ sub _run {
 		isAudioOnly                    => JSON::XS::true,
 	}, sub {
 		my $resp = shift;
-		delete $inFlight{$videoId};
-		$running--;
 
+		# wrap the body in eval so a parser die does not leak the slot
 		my $result;
-		if (!$resp) {
-			$cache->set($failKey, 1, FAIL_TTL);
-		} else {
-			my $parsed = Plugins::YouTube::YTMusic::Parser::parseWatchResponse($resp, $videoId);
-			if ($parsed && %$parsed) {
-				$cache->set($cacheKey, $parsed, CACHE_TTL);
-				$result = $parsed;
-			} else {
+		eval {
+			if (!$resp) {
 				$cache->set($failKey, 1, FAIL_TTL);
+			} else {
+				my $parsed = Plugins::YouTube::YTMusic::Parser::parseWatchResponse($resp, $videoId);
+				if ($parsed && %$parsed) {
+					$cache->set($cacheKey, $parsed, CACHE_TTL);
+					$result = $parsed;
+				} else {
+					$cache->set($failKey, 1, FAIL_TTL);
+				}
 			}
-		}
+		};
+		$log->error("ytm: handler die: $@") if $@;
 
-		$cb->($result);
+		# always run these, even on die
+		delete $inFlight{$videoId};
+		$running = max(0, $running - 1);
+
+		eval { $cb->($result); };
+		$log->error("ytm: cb die: $@") if $@;
+
 		_kickQueue();
 	});
 }

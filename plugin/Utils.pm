@@ -8,6 +8,7 @@ use Encode;
 use Config;
 
 use File::Spec::Functions;
+use Fcntl qw(:DEFAULT);
 
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
@@ -139,12 +140,20 @@ sub yt_dlp_cookies_file {
 	my $existing = '';
 	if (open my $fh, '<', $path) { local $/; $existing = <$fh>; close $fh; }
 	if ($existing ne $raw) {
-		if (open my $fh, '>', $path) {
+		# create with 0600 from the start, write to .tmp then rename.
+		# never lets the file be mode 0644 for even a syscall window
+		# and stops two concurrent writers from clobbering each other.
+		my $tmp = "$path.tmp.$$";
+		if (sysopen my $fh, $tmp, O_WRONLY|O_CREAT|O_TRUNC, 0600) {
 			print $fh $raw;
 			close $fh;
-			chmod 0600, $path;
+			unless (rename $tmp, $path) {
+				$log->warn("could not rename $tmp to $path: $!");
+				unlink $tmp;
+				return undef;
+			}
 		} else {
-			$log->warn("could not write $path: $!");
+			$log->warn("could not write $tmp: $!");
 			return undef;
 		}
 	}

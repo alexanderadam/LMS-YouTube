@@ -428,18 +428,26 @@ sub process_sidx_atom {
 	$result{'reference_id'} = decode_u32(substr($data, 4, 4));
 	$result{'timescale'} = decode_u32(substr($data, 8, 4));
 
+	# v0 lays out time+offset as 32 bit ints (so reserved at byte 20),
+	# v1 widens both to 64 bit (so reserved at byte 28). the old code
+	# read v1 reserved/reference_count from the v0 positions and got
+	# garbage on long videos, picking an off-by-one segment when
+	# seeking by time.
+	my $rsv_pos;
 	if ($result{'version'}) {
 		$result{'time'} = decode_u64(substr($data, 12, 8));
 		$result{'offset'} = decode_u64(substr($data, 20, 8));
 		$offset += 8;
+		$rsv_pos = 28;
 	} else {
 		$result{'time'} = decode_u32(substr($data, 12, 4));
 		$result{'offset'} = decode_u32(substr($data, 16, 4));
-	}	
-	
+		$rsv_pos = 20;
+	}
+
 	# big endian order ...
-	$result{'reserved'} = decode_u16(substr($data, 20, 2));
-	$result{'reference_count'} = decode_u16(substr($data, 22, 2));
+	$result{'reserved'} = decode_u16(substr($data, $rsv_pos, 2));
+	$result{'reference_count'} = decode_u16(substr($data, $rsv_pos + 2, 2));
 	$result{'indexes'} = [ ];
 
 	for (my $i = 0 ; $i < $result{'reference_count'} ; $i++) {

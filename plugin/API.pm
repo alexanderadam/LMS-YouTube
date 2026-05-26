@@ -23,6 +23,15 @@ my $cache = Slim::Utils::Cache->new();
 
 sub flushCache { $cache->cleanup(); }
 
+# scrub bearer/refresh tokens from a url before logging.
+# server.log can outlive the token, and on shared hosts other users
+# can read it.
+sub _redactUrl {
+	my $url = shift // return '';
+	$url =~ s/(access_token|refresh_token|key)=[^&]+/$1=REDACTED/g;
+	return $url;
+}
+
 sub search {
 	my ( $class, $cb, $args ) = @_;
 
@@ -157,12 +166,12 @@ sub _call {
 	my $cacheKey = $args->{_noCache} ? '' : md5_hex($url);
 
 	if ( $cacheKey && (my $cached = $cache->get($cacheKey)) ) {
-		main::INFOLOG && $log->info("Returning cached data for: $url");
+		main::INFOLOG && $log->info("Returning cached data for: ", _redactUrl($url));
 		$cb->($cached);
 		return;
 	}
 
-	main::INFOLOG && $log->info("Calling API (will cache for ", $args->{_cache_ttl} || DEFAULT_CACHE_TTL, "s): $url");
+	main::INFOLOG && $log->info("Calling API (will cache for ", $args->{_cache_ttl} || DEFAULT_CACHE_TTL, "s): ", _redactUrl($url));
 
 	Slim::Networking::SimpleAsyncHTTP->new(
 		sub {
