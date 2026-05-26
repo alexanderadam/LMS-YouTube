@@ -590,17 +590,24 @@ sub extractAudio {
 	my ($s, $tracknum, $size, $time) = @_;
 	my $val = 0;
 	my $len;
-	
+
 	my $c = decode_u8(substr($$s, 0, 1));
-			
-	for ($len = 1; !($c & 0x80); $len++) { 
-		$c <<= 1; 
-		$val = ($val << 8) + decode_u8(substr($val, $len-1, 1));
-	}	
-	
+
+	# tracknum VInt is at most 8 bytes per ebml spec. bound the loop
+	# the same way getEBML now does, otherwise a zero byte here pegs
+	# the cpu forever. also the old body read from $val (the integer
+	# accumulator) instead of $$s, so it was never actually reading
+	# any bytes after the first. switching to $$s along with the cap.
+	for ($len = 1; !($c & 0x80) && $len <= 8; $len++) {
+		$c <<= 1;
+		$val = ($val << 8) + decode_u8(substr($$s, $len-1, 1));
+	}
+
+	return undef if $len > 8;
+
 	$val = ($val << 8) + decode_u8(substr($$s, $len-1, 1));
 	$val &= ~(1 << (7*$len));
-	
+
 	return undef if ($val != $tracknum);
 	
 	$$time = decode_u16(substr $$s, $len, 2);
@@ -646,16 +653,31 @@ sub getEBML {
 	
 	$$id = substr($$in, 0, $len, '');
 	$total = $len;
-	
-	# then get the data size
+
+	# then get the data size. EBML VInt size marker is at most 8 bytes
+	# per spec. without the $len <= 8 guard a zero byte here makes the
+	# loop never terminate (!(0 & 0x80) is always true after $c <<= 1)
+	# and pegs the perl interpreter at 100% CPU. happened in the wild,
+	# locks up the whole LMS event loop. treat overflow same as desync.
 	$c = decode_u8(substr($$in, 0, 1));
-	
+
 	$$size = 0;
-	for ($len = 1; !($c & 0x80); $len++) { 
-		$c <<= 1; 
+	for ($len = 1; !($c & 0x80) && $len <= 8; $len++) {
+		$c <<= 1;
 		$$size = ($$size << 8) + decode_u8(substr($$in, $len-1, 1));
-	}	
-		
+	}
+
+	if ($len > 8) {
+		main::DEBUGLOG && $log->is_debug && $log->debug("getEBML size desync, dropping 1 byte");
+		# put the id byte back so the resync drop is consistent (1 byte
+		# advance, exactly like the id-side desync path above)
+		substr($$in, 0, 0, $$id);
+		substr($$in, 0, 1, '');
+		$$id   = undef;
+		$$size = 0;
+		return 1;
+	}
+
 	$$size = ($$size << 8) + decode_u8(substr($$in, $len-1, 1));
 	$$size &= ~(1 << (7*$len));
 	
