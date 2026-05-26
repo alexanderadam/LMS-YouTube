@@ -348,8 +348,12 @@ sub sysread_URL {
 			},
 
 			onError => sub {
+				my $err = shift;
 				$log->warn("error $v->{retry} fetching $url") unless $v->{url} ne $config->{url} && $v->{retry};
 				$v->{retry}--;
+				if ($v->{retry} <= 0) {
+					$log->warn("giving up after 5 errors on $url (last: " . ($err // 'unknown') . ")");
+				}
 				$v->{fetching} = 0 if $v->{retry} > 0;
 				$v->{url} = $config->{url};
 			},
