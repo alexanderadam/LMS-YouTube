@@ -1321,6 +1321,16 @@ sub getMetadataFor {
 
 	$client->master->pluginData(fetchingYTMeta => 1);
 
+	# safety net: clear the lock no matter what after 30s.
+	# without this, any uncaught die inside the api callback would
+	# wedge metadata fetching for this client until LMS restart.
+	Slim::Utils::Timers::setTimer($client, time() + 30, sub {
+		if ($_[0]->master->pluginData('fetchingYTMeta')) {
+			$log->warn("clearing stale fetchingYTMeta lock");
+			$_[0]->master->pluginData(fetchingYTMeta => 0);
+		}
+	});
+
 	# get the one item if playlist empty
 	if ( Slim::Player::Playlist::count($client) ) {
 		$pageCall->();
