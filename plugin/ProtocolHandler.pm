@@ -797,6 +797,10 @@ sub _selectTracks{
 	}
 
 	main::INFOLOG && $log->is_info && $log->info("selected ", scalar @selected, "/$count tracks");
+	if (main::INFOLOG && $log->is_info) {
+		my @picked = map { "$_->{_id}->{id}($_->{_id}->{codec})" } @selected;
+		$log->info("picks: @picked") if @picked;
+	}
 
 	return \@selected;
 }
