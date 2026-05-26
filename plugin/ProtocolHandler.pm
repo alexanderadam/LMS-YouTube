@@ -330,17 +330,30 @@ sub sysread_URL {
 				$v->{fetching} = 0;
 				$v->{retry} = 5;
 
-				($v->{length}) = $response->header('content-range') =~ /\/(\d+)$/ unless $v->{length};
+				my $cr = $response->header('content-range');
+				($v->{length}) = $cr =~ /\/(\d+)$/ unless $v->{length};
 				my $len = length $response->content;
 				$v->{offset} += $len;
-				$v->{streaming} = 0 if ($len < DATA_CHUNK && !$v->{length}) || ($v->{offset} == $v->{length});
+				$v->{last_chunk} = $len;
+				my $short_no_len = $len < DATA_CHUNK && !$v->{length};
+				$v->{streaming} = 0 if $short_no_len || ($v->{offset} == $v->{length});
+
+				if ($short_no_len) {
+					# this is the silent stream-killer. without this log,
+					# we have no idea why a track ended short of duration.
+					$log->warn("short chunk ended stream: len=$len offset=$v->{offset} content-range=" . ($cr // 'none'));
+				}
 
 				main::DEBUGLOG && $log->is_debug && $log->debug("got chunk length: $len from ", $v->{offset} - $len, " for $url");
 			},
 
 			onError => sub {
+				my $err = shift;
 				$log->warn("error $v->{retry} fetching $url") unless $v->{url} ne $config->{url} && $v->{retry};
 				$v->{retry}--;
+				if ($v->{retry} <= 0) {
+					$log->warn("giving up after 5 errors on $url (last: " . ($err // 'unknown') . ")");
+				}
 				$v->{fetching} = 0 if $v->{retry} > 0;
 				$v->{url} = $config->{url};
 			},
@@ -363,8 +376,19 @@ sub sysread_URL {
 		return undef;
 	}
 
-	# end of file streaming
-	main::INFOLOG && $log->is_info && $log->info("end streaming");
+	# end of file streaming. log enough state to tell whether we hit the end
+	# cleanly or bailed early. parse expire= so we can spot expired tokens.
+	my ($expire) = ($v->{url} // '') =~ /[?&]expire=(\d+)/;
+	my $exp_in = defined $expire ? ($expire - time) : undef;
+	main::INFOLOG && $log->is_info && $log->info(sprintf(
+		"end streaming offset=%s length=%s last_chunk=%s retry=%s streaming=%s expire_in=%ss",
+		$v->{offset} // '?',
+		$v->{length} // 'unset',
+		$v->{last_chunk} // '?',
+		$v->{retry} // '?',
+		$v->{streaming} // '?',
+		defined $exp_in ? $exp_in : 'n/a',
+	));
 
 	return 0;
 }
@@ -766,8 +790,8 @@ sub _selectTracks{
 
 	state $sorted = 0;
 	unless ($sorted) {
-		@audioId = sort { $a->{rate} < $b->{rate} } @audioId;
-		@videoId = sort { $a->{prio} < $b->{prio} } @videoId;
+		@audioId = sort { $b->{rate} <=> $a->{rate} } @audioId;
+		@videoId = sort { $a->{prio} <=> $b->{prio} } @videoId;
 		$sorted = 1;
 	}
 
@@ -785,21 +809,37 @@ sub _selectTracks{
 	# find all usable tracks with audio only
 	foreach my $item (@audioId) {
 		next unless $codecs =~ /$item->{codec}/;
-		my ($track) = grep { $_->{format_id} =~ /^$item->{id}/ } @$tracks;
+		my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
 		push @selected, $track if $track;
 		$track->{_id} = $item;
+	}
+
+	# codec prefs filtered everything out but yt-dlp gave us formats.
+	# retry ignoring codec prefs so playback works.
+	if (!@selected && $count) {
+		foreach my $item (@audioId) {
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+			next unless $track;
+			push @selected, $track;
+			$track->{_id} = $item;
+			$log->warn("codec prefs '$codecs' matched nothing, falling back to itag $item->{id} ($item->{codec})");
+		}
 	}
 
 	# add video if allowed
 	if ($prefs->get('use_video')) {
 		foreach my $item (@videoId) {
-			my ($track) = grep { $_->{format_id} =~ /^$item->{id}/ } @$tracks;
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
 			push @selected, $track if $track;
 			$track->{_id} = $item;
 		}
 	}
 
 	main::INFOLOG && $log->is_info && $log->info("selected ", scalar @selected, "/$count tracks");
+	if (main::INFOLOG && $log->is_info) {
+		my @picked = map { "$_->{_id}->{id}($_->{_id}->{codec})" } @selected;
+		$log->info("picks: @picked") if @picked;
+	}
 
 	return \@selected;
 }
