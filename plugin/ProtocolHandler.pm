@@ -363,8 +363,19 @@ sub sysread_URL {
 		return undef;
 	}
 
-	# end of file streaming
-	main::INFOLOG && $log->is_info && $log->info("end streaming");
+	# end of file streaming. log enough state to tell whether we hit the end
+	# cleanly or bailed early. parse expire= so we can spot expired tokens.
+	my ($expire) = ($v->{url} // '') =~ /[?&]expire=(\d+)/;
+	my $exp_in = defined $expire ? ($expire - time) : undef;
+	main::INFOLOG && $log->is_info && $log->info(sprintf(
+		"end streaming offset=%s length=%s last_chunk=%s retry=%s streaming=%s expire_in=%ss",
+		$v->{offset} // '?',
+		$v->{length} // 'unset',
+		$v->{last_chunk} // '?',
+		$v->{retry} // '?',
+		$v->{streaming} // '?',
+		defined $exp_in ? $exp_in : 'n/a',
+	));
 
 	return 0;
 }
