@@ -814,7 +814,7 @@ sub _selectTracks{
 	my @selected = ();
 
 	# only use native language (no AI translation)
-	$tracks = [ grep { $_->{format_id} =~ /^(\d+)(?:-drc)?$/ } @$tracks ];
+	$tracks = [ grep { $_->{format_id} =~ /^(\d+)(?:-(?:drc|original|dubbed|default))?$/ } @$tracks ];
 	my $count = @$tracks;
 
 	main::DEBUGLOG && $log->is_debug && $log->debug(Dumper($tracks));
@@ -822,7 +822,7 @@ sub _selectTracks{
 	# find all usable tracks with audio only
 	foreach my $item (@audioId) {
 		next unless $codecs =~ /$item->{codec}/;
-		my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+		my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-(?:drc|original|dubbed|default))?\z/ } @$tracks;
 		push @selected, $track if $track;
 		$track->{_id} = $item;
 	}
@@ -831,7 +831,7 @@ sub _selectTracks{
 	# retry ignoring codec prefs so playback works.
 	if (!@selected && $count) {
 		foreach my $item (@audioId) {
-			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-(?:drc|original|dubbed|default))?\z/ } @$tracks;
 			next unless $track;
 			push @selected, $track;
 			$track->{_id} = $item;
@@ -842,7 +842,7 @@ sub _selectTracks{
 	# add video if allowed
 	if ($prefs->get('use_video')) {
 		foreach my $item (@videoId) {
-			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-drc)?\z/ } @$tracks;
+			my ($track) = grep { $_->{format_id} =~ /^$item->{id}(?:-(?:drc|original|dubbed|default))?\z/ } @$tracks;
 			push @selected, $track if $track;
 			$track->{_id} = $item;
 		}
