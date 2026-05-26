@@ -188,16 +188,26 @@ sub parseAtoms {
 	
 		if ($v->{state} == ATOM) {
 			my ($atom, $size) = get_next_atom($v->{inBuf});
-					
+
+			# size < 8 means atom header is busted. drop the 8 byte
+			# header and try to resync rather than keep spinning with
+			# a negative need.
+			if ($size < 8) {
+				$log->error("parseAtoms: skipping malformed atom $atom (size=$size)");
+				substr($v->{inBuf}, 0, 8, '');
+				$v->{need} = ATOM_NEED;
+				return undef;
+			}
+
 			$v->{need} = $size - 8;
 			$v->{atom} = $atom;
 			$v->{state} = PARSING;
 			substr($v->{inBuf}, 0, 8, '');
 			$context->{offset} += $size;
-		}	
+		}
 
 		return undef if $v->{need} > length $v->{inBuf};
-		
+
 		# enough data to process box and all included sub-boxes
 		$v->{$v->{atom}} = process_atom($v->{atom}, $v->{need}, substr($v->{inBuf}, 0, $v->{need}));
 			
@@ -224,15 +234,25 @@ sub getAudio {
 								
 		if ($v->{state} == ATOM) {
 			my ($atom, $size) = get_next_atom($v->{'inBuf'});
-					
+
+			# same defence as parseAtoms: a size < 8 atom would set
+			# $v->{need} negative which makes substr later eat all
+			# but the last few bytes of the buffer.
+			if ($size < 8) {
+				$log->error("getAudio: skipping malformed atom $atom (size=$size)");
+				substr($v->{'inBuf'}, 0, 8, '');
+				$v->{need} = ATOM_NEED;
+				next;
+			}
+
 			$v->{need} = $size - 8;
 			$v->{atom} = $atom;
 			$v->{state} = PARSING;
 			substr($v->{'inBuf'}, 0, 8, '');
-		}	
+		}
 
 		return 1 if $v->{need} > length $v->{'inBuf'};
-	
+
 		# process the atom (just what we need)
 		$v->{$v->{atom}} = process_atom($v->{atom}, $v->{need}, substr($v->{'inBuf'}, 0, $v->{need}));
 			
@@ -286,7 +306,7 @@ sub process_atom {
     
 sub get_next_atom {
     my $data = shift;
-	
+
 	my $size = decode_u32($data);
     my $type = substr($data, 4, 4);
 
@@ -295,22 +315,30 @@ sub get_next_atom {
     } elsif ($size == 1) {
 		$log->error("Atom size 1 - extralarge - not with isobff") ;
     }
-    
+
     return ($type, $size);
-}  
+}
 
 sub process_container {
     my ($type, $size, $data) = @_;
     my %result ;
-    
+
 	while ($size){
 		my ($sub_type, $sub_size) = get_next_atom($data);
-		   
+
+		# malformed atom (size 0 or smaller than the 8 byte header)
+		# would loop forever since $size -= 0 never decreases. bail
+		# instead of spinning the cpu.
+		if ($sub_size < 8) {
+			$log->error("$type: stopping at malformed sub-atom $sub_type (size=$sub_size)");
+			last;
+		}
+
 		$result{$sub_type} = process_atom($sub_type, $sub_size - 8, substr($data, 8, $sub_size - 8));
 		substr($data, 0, $sub_size, '');
 		$size -= $sub_size;
 	}
-	 
+
     return \%result ;
 }
 
