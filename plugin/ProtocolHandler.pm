@@ -330,10 +330,19 @@ sub sysread_URL {
 				$v->{fetching} = 0;
 				$v->{retry} = 5;
 
-				($v->{length}) = $response->header('content-range') =~ /\/(\d+)$/ unless $v->{length};
+				my $cr = $response->header('content-range');
+				($v->{length}) = $cr =~ /\/(\d+)$/ unless $v->{length};
 				my $len = length $response->content;
 				$v->{offset} += $len;
-				$v->{streaming} = 0 if ($len < DATA_CHUNK && !$v->{length}) || ($v->{offset} == $v->{length});
+				$v->{last_chunk} = $len;
+				my $short_no_len = $len < DATA_CHUNK && !$v->{length};
+				$v->{streaming} = 0 if $short_no_len || ($v->{offset} == $v->{length});
+
+				if ($short_no_len) {
+					# this is the silent stream-killer. without this log,
+					# we have no idea why a track ended short of duration.
+					$log->warn("short chunk ended stream: len=$len offset=$v->{offset} content-range=" . ($cr // 'none'));
+				}
 
 				main::DEBUGLOG && $log->is_debug && $log->debug("got chunk length: $len from ", $v->{offset} - $len, " for $url");
 			},
