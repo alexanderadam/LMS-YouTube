@@ -760,14 +760,27 @@ sub getNextTrack {
 		Slim::Utils::Timers::setTimer($pid, Time::HiRes::time() + 0.25, $lambda);
 	} else {
 
+		my $pid;
 		my $cv = AnyEvent::Util::run_cmd(
 			[ $yt_dlp, '-j', @extra, $url],
+			'$$' => \$pid,
 			"<", "/dev/null",
 			">" , \my $tracks,
 			"2>", \my $err,
 		);
 
+		# hard kill if yt-dlp hangs (e.g. captcha page, dead network).
+		# without this, rapid track skipping piles up zombie yt-dlp
+		# processes holding sockets and the cookies file.
+		my $killer = Slim::Utils::Timers::setTimer(undef, time() + 60, sub {
+			return unless $pid && kill(0, $pid);
+			$log->warn("killing yt-dlp pid $pid after 60s timeout");
+			kill 'TERM', $pid;
+			Slim::Utils::Timers::setTimer(undef, time() + 5, sub { kill 'KILL', $pid if kill(0, $pid); });
+		});
+
 		$cv->cb( sub {
+			Slim::Utils::Timers::killSpecific($killer) if $killer;
 			main::INFOLOG && $log->is_info && $log->info("yt-dlp finished in ", time() - $now, " seconds");
 			$tracks = eval { decode_json($tracks) };
 
