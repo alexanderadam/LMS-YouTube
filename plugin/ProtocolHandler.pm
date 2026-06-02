@@ -250,6 +250,27 @@ sub onStream {
 	} );
 }
 
+# work around squeezebox firmware bug 9125. STMs gets lost on some
+# streamMode=I transcoded tracks, so the song never reaches STATUS_PLAYING.
+# _RetryOrNext then waits forever and the playlist stalls.
+# fire trackStarted ourselves before _eventAction(ReadyToStream) runs.
+sub onPlayout {
+	my ($class, $song, $controller) = @_;
+	return unless $song && $controller;
+
+	my $status = eval { $song->status() };
+	return if !defined $status || $status == Slim::Player::Song::STATUS_PLAYING;
+
+	my $client = eval { $controller->master };
+	return unless $client;
+
+	$log->warn("bug 9125 workaround: synth trackStarted for " . eval { $song->track->url });
+	eval { Slim::Player::StreamingController::playerTrackStarted($controller, $client) };
+	$log->error("synth trackStarted die: $@") if $@;
+
+	return;
+}
+
 sub formatOverride {
 	return $_[1]->pluginData('config')->{'format'};
 }
