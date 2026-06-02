@@ -78,7 +78,21 @@ sub getToken {
 			}
 		},
 		sub {
-			$log->error($_[1]);
+			my ($self, $err, $resp) = @_;
+			my $body = eval { $resp && $resp->content };
+			my $parsed = $body ? eval { from_json($body) } : undef;
+			my $oerr = ref($parsed) eq 'HASH' ? $parsed->{error} : '';
+
+			$log->error("oauth refresh failed: $err" . ($oerr ? " ($oerr)" : ''));
+
+			# invalid_grant = google revoked or expired the refresh_token.
+			# drop it so we stop hammering, user has to re-auth.
+			if ($oerr eq 'invalid_grant') {
+				$prefs->remove('refresh_token');
+				$cache->remove('yt:access_token');
+				$log->warn('refresh_token dead, cleared. re-auth via plugin settings');
+			}
+
 			$drain->();
 		},
 		{
