@@ -76,6 +76,10 @@ PLUGIN_YOUTUBE_MISSINGOAUTH
 	DE	Oauth Konfiguration fehlt, siehe YouTube Plugin Einstellungen
 	EN	Oauth configuration missing, please see YouTube plugin settings
 
+PLUGIN_YOUTUBE_OAUTHEXPIRED
+	DE	Oauth Token abgelaufen oder widerrufen, bitte erneut autorisieren in den YouTube Plugin Einstellungen
+	EN	Oauth token expired or revoked, please re-authorise in YouTube plugin settings
+
 PLUGIN_YOUTUBE_NA
 	CS	není k dispozici
 	DA	ikke tilgængelig

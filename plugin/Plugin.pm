@@ -332,8 +332,14 @@ sub videoCategoriesHandler {
 sub subscriptionsHandler {
 	my ($client, $cb, $args, $params) = @_;
 
-	if ( !$prefs->get('client_id') || !$params->{count} ) {
-		$cb->( [ { name => cstring($client, 'PLUGIN_YOUTUBE_MISSINGOAUTH'), type => 'text' } ] );;
+	if ( !$prefs->get('client_id') || !$prefs->get('client_secret') ) {
+		$cb->( [ { name => cstring($client, 'PLUGIN_YOUTUBE_MISSINGOAUTH'), type => 'text' } ] );
+		return;
+	}
+
+	# count exhausted = refresh failed (usually invalid_grant)
+	if ( !$params->{count} ) {
+		$cb->( [ { name => cstring($client, 'PLUGIN_YOUTUBE_OAUTHEXPIRED'), type => 'text' } ] );
 		return;
 	}
 
@@ -361,8 +367,13 @@ sub subscriptionsHandler {
 sub myPlaylistHandler {
 	my ($client, $cb, $args, $params) = @_;
 
-	if ( !$prefs->get('client_id') || !$params->{count} ) {
+	if ( !$prefs->get('client_id') || !$prefs->get('client_secret') ) {
 		$cb->( [ { name => cstring($client, 'PLUGIN_YOUTUBE_MISSINGOAUTH'), type => 'text' } ] );
+		return;
+	}
+
+	if ( !$params->{count} ) {
+		$cb->( [ { name => cstring($client, 'PLUGIN_YOUTUBE_OAUTHEXPIRED'), type => 'text' } ] );
 		return;
 	}
 
